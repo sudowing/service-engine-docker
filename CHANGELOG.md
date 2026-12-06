@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.0.0] - unreleased
+## [2.0.0] - 2026-12-06
 ### Added
 - **Rust implementation** (`rust/`) on the `service-engine` 2.0.0 crates. It reads the same environment variables as the Node image, and its customization files are JSON (`config/`). Search middleware is compiled in from `src/middleware.rs`. It includes the `service-engine migrate` CLI and SQL-file migrations, handles SIGTERM gracefully, and has a `--healthcheck` mode.
 - **Image matrix**: `node` and `rust`, each as a superset image (every dialect) and as single-dialect images (`postgres`, `mysql`, `mssql`, `oracle`, `sqlite`), multi-arch (`linux/amd64`, `linux/arm64`), built with `docker-bake.hcl`. See `DOCKER_BUILDING.md`. The `postgres` images are also tagged `node-redshift` / `rust-redshift`.
