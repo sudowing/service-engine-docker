@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - unreleased
+### Added
+- **Rust implementation** (`rust/`) on the `service-engine` 2.0.0 crates. It reads the same environment variables as the Node image, and its customization files are JSON (`config/`). Search middleware is compiled in from `src/middleware.rs`. It includes the `service-engine migrate` CLI and SQL-file migrations, handles SIGTERM gracefully, and has a `--healthcheck` mode.
+- **Image matrix**: `node` and `rust`, each as a superset image (every dialect) and as single-dialect images (`postgres`, `mysql`, `mssql`, `oracle`, `sqlite`), multi-arch (`linux/amd64`, `linux/arm64`), built with `docker-bake.hcl`. See `DOCKER_BUILDING.md`. The `postgres` images are also tagged `node-redshift` / `rust-redshift`.
+- Oracle in the Rust images: Oracle Instant Client Basic Lite for both architectures, in `rust` and `rust-oracle`.
+- `DB_SSL`, `DB_SSL_REJECT_UNAUTHORIZED`, `DB_ENCRYPT`, `DB_TRUST_SERVER_CERTIFICATE`, `DB_CONNECT_STRING`, `MIGRATIONS_DIR` and `MIGRATIONS_LOCK_TIMEOUT`, in both implementations.
+- `DB_CLIENT` aliases: `postgres`, `postgresql`, `mysql`, `tedious`, `sqlite`, `oracle`.
+- Replicas started together wait for the migration lock instead of failing (Node retries knex's lock; Rust uses the migrator's lock).
+- Docker `HEALTHCHECK` on `/healthz` in every image.
+
+### Changed
+- **Node implementation** moved to `node/`. It now uses `service-engine` 2.0.0 (see its "Upgrading to 2.0" guide), knex 3, Node 26, `pg` 8, `mysql2` 3, `tedious` 20 and `oracledb` 26 (thin mode: no Instant Client).
+- The Node image runs `node lib/index.js` directly and shuts down on SIGTERM.
+- `.env` is no longer copied into the image. Pass it with `--env-file`.
+- The images run as a non-root user (uid 1000).
+- The connection pool now applies to every network database, including `mysql2`, which 1.x missed.
+- The SQL style guide moved to `docs/SQL_STYLEGUIDE.md`.
+- `latest` and the plain version tags point to the `node` superset image.
+
 ## [1.9.0] - 2021-11-14
 ### Added
 - Distinct support via `query.context`.

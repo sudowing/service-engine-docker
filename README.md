@@ -1,324 +1,262 @@
-# Service Engine: General Service Engine: `REST`, `GraphQL` & `gRPC`
+# Service Engine Docker: `REST`, `GraphQL` & `gRPC` for your database
 
-This project implements the [**service-engine**](https://www.npmjs.com/package/service-engine) npm package to provide `REST`, `GraphQL`, & `gRPC` services.
+![service-engine promo art](https://raw.githubusercontent.com/sudowing/service-engine/master/assets/img/readme/service-engine_art.png "Service-Engine | Promo Poster (GraphQL, gRPC & REST)")
 
-Currently it only supports postgres, mysql and sqlite3. Support is planned for the remaining dialects support by knex.
+A ready-to-run [**service-engine**](https://github.com/sudowing/service-engine), published as [`sudowing/service-engine`](https://hub.docker.com/r/sudowing/service-engine). Point it at a database with environment variables, add migrations, and it serves `REST`, `GraphQL` and `gRPC` CRUD for every table, view and materialized view. You write no application code.
+
+There are two implementations. They serve the same interfaces and read the same environment variables:
+
+- **`node`**: the [service-engine npm package](https://www.npmjs.com/package/service-engine) v2, with [knex](https://knexjs.org) migrations.
+- **`rust`**: the [service-engine crates](https://crates.io/crates/service-engine) v2, as a single native binary with a smaller footprint, plus `.sql`-file migrations.
+
+Each implementation is published once per database dialect, plus one **superset** image with every dialect. All images are multi-arch (`linux/amd64`, `linux/arm64`).
 
 #  <a id="table-of-contents"></a>Table of Contents
 
-* [Table of Contents](#table-of-contents)
+* [Image Matrix](#image_matrix)
 * [Run via Docker](#run_via_docker)
-* [Run via Node](#run_via_node)
-	* [Oracle Development Notes](#run_via_node-oracle_development)
-* [OpenAPI UI](#open_api_ui)
-* [API Documentation](#api_documentation)
+* [Configuration](#configuration)
 * [Schema Migrations](#schema_migrations)
-	* [Basic Schema Migrations](#schema_migrations-basic)
-	* [Disable Migrations on Startup](#schema_migrations-disable-on-startup)
-	* [Modular Schema Migration Scripts](#schema_migrations-modular)
-	* [SQL Style Guide](#schema_migrations-styleguide)
-* [Oracle Development](#oracle_development)
-* [Static HTML Documentation](#static_html)
-    * [Generate shin markdown](#generate_shin)
-    * [Disable Migrations](#disable_migrations)
-* [Docker Image Publishing](#docker_image)
-* [Versioning](#versioning)
-* [License](#license)
+* [Health Checks](#health_checks)
+* [Oracle](#oracle)
+* [Run Without Docker](#run_without_docker)
+* [API Docs & Tooling](#api_documentation)
+* [Building the Images](#building_images)
+* [Upgrading from 1.x](#upgrading)
+* [Repository Layout](#repository_layout)
+* [Versioning & License](#versioning)
+
+# <a id="image_matrix"></a>Image Matrix
+
+Every tag names a **language**, and optionally a **dialect**: `sudowing/service-engine:<lang>` (superset) or `:<lang>-<dialect>`.
+
+|  | superset | postgres | redshift | mysql | mssql | oracle | sqlite |
+|---|---|---|---|---|---|---|---|
+| **node** | `node` | `node-postgres` | `node-redshift` | `node-mysql` | `node-mssql` | `node-oracle` | `node-sqlite` |
+| **rust** | `rust` | `rust-postgres` | `rust-redshift` | `rust-mysql` | `rust-mssql` | `rust-oracle` | `rust-sqlite` |
+
+That's 12 images, each a multi-arch manifest, so Docker pulls the right architecture. Redshift speaks the Postgres protocol, so `<lang>-redshift` isn't a separate image: it's another tag on `<lang>-postgres`.
+
+| `DB_CLIENT` | Database | Dialect tag | `node` driver | `rust` |
+|---|---|---|---|---|
+| `pg` | PostgreSQL (+ PostGIS) | `postgres` | `pg` | `postgres` feature |
+| `redshift` | Amazon Redshift | `postgres` / `redshift` | `pg` | `postgres` feature |
+| `mysql2` | MySQL | `mysql` | `mysql2` | `mysql` feature |
+| `mssql` | SQL Server | `mssql` | `tedious` | `mssql` feature |
+| `oracledb` | Oracle | `oracle` | `oracledb` (thin mode) | `oracle` feature + Instant Client |
+| `sqlite3` | SQLite | `sqlite` | `sqlite3` | `sqlite` feature |
+
+- **Superset images** (`node`, `rust`) work with any `DB_CLIENT`. Use them to try things out, or when one build serves several databases.
+- **Dialect images** contain only one database's driver. They're smaller, with fewer dependencies to patch, so they're the better choice in production. Asked for any other database, they fail at startup with an error naming the missing driver or feature. The exception: every Node image can open SQLite, because the npm package depends on its driver.
+- **Version tags:** every image is also tagged `2.0.0-<tag>` (never moves), `2.0-<tag>` and `2-<tag>`. Pin one in production.
+- **`latest`**, and the plain `2`, `2.0` and `2.0.0` tags, point to the **`node`** superset, so 1.x users pulling `:latest` still get a Node image with knex migrations.
+- **Which language?**
+  - Choose `node` if you have 1.x knex migrations or JavaScript customizations.
+  - Choose `rust` for new services.
+  - Their migration formats differ (see [Schema Migrations](#schema_migrations)), so use one per database.
 
 # <a id="run_via_docker"></a>Run via Docker
 
-set secrets & metadata
+Copy [`env.template`](./env.template) to `.env`, set the `DB_*` variables, and run an image:
 
 ```sh
-# create docker network (if db on docker network)
-docker network create mynetwork
+# Rust, Postgres image, with your migrations and configuration
+docker run --rm -d --env-file .env -p 8080:8080 -p 50051:50051 \
+	-v $(pwd)/rust/config:/app/config \
+	-v $(pwd)/rust/migrations:/app/migrations \
+	sudowing/service-engine:rust-postgres
 
-# run app via docker, optionally mounting custom files
-docker run --rm -d \
-	-v $(pwd)/lib/metadata.json:/app/lib/metadata.json \
-	-v $(pwd)/lib/permissions.js:/app/lib/permissions.js \
-	-v $(pwd)/lib/middleware.js:/app/lib/middleware.js \
-	-v $(pwd)/lib/redactions.js:/app/lib/redactions.js \
-	-v $(pwd)/lib/complex_resources.js:/app/lib/complex_resources.js \
-	-v $(pwd)/migrations:/app/migrations \
-	--network mynetwork \
-	--env-file .env \
-	-p 8080:8080 \
-	-p 50012:50012 \
-	--name myservice \
-	sudowing/service-engine:latest
+# Node superset image: mount any of lib/*.js or lib/metadata.json the same way
+docker run --rm -d --env-file .env -p 8080:8080 -p 50051:50051 \
+	-v $(pwd)/node/lib/metadata.json:/app/lib/metadata.json \
+	-v $(pwd)/node/lib/permissions.js:/app/lib/permissions.js \
+	-v $(pwd)/node/migrations:/app/migrations \
+	sudowing/service-engine:node
 ```
 
-The service should now be available:
- - http://localhost:8080/openapi
- - http://localhost:8080/some-app-service/graphql/
+| URL | |
+|---|---|
+| http://localhost:8080/healthz, `/readyz` | liveness, and readiness (database, pool, gRPC) |
+| http://localhost:8080/openapi, `/proto`, `/schema` | OpenAPI 3, the gRPC `.proto`, the GraphQL SDL |
+| http://localhost:8080/some-app-service/service/ | REST (`some-app-service` is `appShortName` in `metadata.json`) |
+| http://localhost:8080/some-app-service/graphql/ | GraphQL (the trailing slash is required) |
+| `localhost:50051` | gRPC |
 
-##### **NOTES:**
-- **GraphQL Playground:** To access the Web UI, set `NODE_ENV=production`.
-- **Networking:** `DB_HOST` should be ip, domain or docker container name. If container name ensure db and this service on same network.
-`--network` docker flag only needed if DB is run by docker as both need to be on same networks. If available outside docker -- you can omit.
+- **GraphQL introspection** is off under the default `NODE_ENV=production`. Set `NODE_ENV=development` to explore the schema.
+- **`DB_HOST`** is an IP address, a host name, or a container name on the same Docker network (`--network`). Inside the container, `localhost` is the service itself.
+- **No authentication is built in.** Put the service behind a gateway, and don't expose the gRPC port or the `/debug/` routes. See the [deployment requirements](https://github.com/sudowing/service-engine#design-philosophy_deployment-requirements).
 
+# <a id="configuration"></a>Configuration
 
-# <a id="run_via_node"></a>Run via Node
+## <a id="configuration-env"></a>Environment Variables
 
-Set secrets in `.env` and then run application.
+Both implementations read these. [`env.template`](./env.template) has an example block for each database.
 
-```sh
-npm run start
-```
+| Variable | Default | |
+|---|---|---|
+| `REST_PORT`, `GRPC_PORT` | `8080`, `50051` | |
+| `PAGINATION_LIMIT` | `250` | default and maximum page size |
+| `NODE_ENV` | `production` | `development` enables GraphQL introspection |
+| `APP_VERSION` | image version | `serviceVersion` in `/healthz` |
+| `MIGRATIONS` | on | `false` skips migrations on startup |
+| `MIGRATIONS_DIR` | `/app/migrations` | |
+| `DB_MIGRATIONS_TABLE` | `migrations` | tracking table, hidden from the API |
+| `MIGRATIONS_LOCK_TIMEOUT` | `60` | seconds to wait for another replica's lock (`0` = forever) |
+| `DB_CLIENT` | required | `pg`, `redshift`, `mysql2`, `mssql`, `oracledb`, `sqlite3` (aliases: `postgres`, `mysql`, `tedious`, `oracle`, `sqlite`) |
+| `DB_HOST`, `DB_PORT` | `127.0.0.1`, the client's port | |
+| `DB_USER`, `DB_PASSWORD`, `DB_DATABASE` | | |
+| `DB_FILENAME` | | SQLite file |
+| `DB_SSL`, `DB_SSL_REJECT_UNAUTHORIZED` | `false`, `true` | TLS for Postgres, Redshift, MySQL |
+| `DB_ENCRYPT`, `DB_TRUST_SERVER_CERTIFICATE` | `true`, `false` | TLS for SQL Server |
+| `DB_CONNECT_STRING` | `<host>:<port>/<database>` | Oracle |
+| `DB_POOL_MAX` | `10` | pool size |
+| `DB_POOL_MIN`, `DB_SCHEMA`, `DB_SOCKETPATH` | | Node only (knex) |
+| `CONFIG_DIR`, `LOG_FORMAT`, `RUST_LOG` | `/app/config`, `bunyan`, `info` | Rust only |
 
-The service should now be available:
- - http://localhost:8080/openapi
- - http://localhost:8080/service-engine-app/graphql/
+## <a id="configuration-node"></a>Customizing the Node Image
 
-#### **NOTE:** When setting `DB_HOST` in `.env`, use IP instead of localhost if running Oracle locally or by container.
+Mount your own files over `/app/lib`, as with 1.x. Each file is one `ignite()` option:
 
+- [`metadata.json`](./node/lib/metadata.json): `appShortName` (the route prefix and gRPC service name), title and contact details.
+- [`permissions.js`](./node/lib/permissions.js): system and per-resource permissions, with `permit()`.
+- [`middleware.js`](./node/lib/middleware.js): search payload transforms.
+- [`redactions.js`](./node/lib/redactions.js): columns never returned.
+- [`complex_resources.js`](./node/lib/complex_resources.js): subqueries.
 
-## <a id="run_via_node-oracle_development"></a>Oracle Development Notes
+The service-engine README documents [permissions](https://github.com/sudowing/service-engine#application-configurations_permissions), [middleware](https://github.com/sudowing/service-engine#application-configurations_middleware), [complex resources](https://github.com/sudowing/service-engine#application-configurations_complex-resources-subqueries) and [redactions](https://github.com/sudowing/service-engine#application-configurations_redacted_fields).
 
-Oracle Drivers are not bundled and must be downloaded and setup locally. The following steps should help you get started.
+## <a id="configuration-rust"></a>Customizing the Rust Image
 
-```sh
-# mkdir to hold driver
-mkdir local
+Mount JSON files into `/app/config`. A missing file means the default.
 
-# download basic insta-client
-curl https://download.oracle.com/otn_software/linux/instantclient/1912000/instantclient-basic-linux.x64-19.12.0.0.0dbru.zip \
-    --output $(pwd)/local/instantclient-basic-linux.x64-19.12.0.0.0dbru.zip
+| File | Example |
+|---|---|
+| [`metadata.json`](./rust/config/metadata.json) | `{ "appShortName": "my-app", "title": "My App" }` |
+| [`permissions.json`](./rust/config/permissions.json) | `{ "system": "r", "resources": { "public_accounts": "crud", "public_audit": "none" } }` (the letters `c`, `r`, `u`, `d`, or `"none"`) |
+| [`redactions.json`](./rust/config/redactions.json) | `{ "public_users": ["password_hash"] }` |
+| [`complex_resources.json`](./rust/config/complex_resources.json) | `[{ "topResourceName": "…", "subResourceName": "…", "calculatedFields": { "n": "count(*)" }, "groupBy": ["state"] }]` |
 
-# uncompress downloaded files
-unzip $(pwd)/local/instantclient-basic-linux.x64-19.12.0.0.0dbru.zip \
-    -d $(pwd)/local
-
-# set ENV VAR to point at local driver
-export LD_LIBRARY_PATH=$(pwd)/local/instantclient_19_12
-```
-
-# <a id="open_api_ui"></a>OpenAPI UI
-```sh
-# launch the openapi ui via a docker container
-npm run api-docs
-```
-
-The OpenAPI-UI should now be available:
- - http://localhost:8088/
-
-# <a id="api_documentation"></a>API Documentation
-
-I use the [Insomnia API Client](https://insomnia.rest) for develoment, and I've included an export of some general service calls to speed your development. 
-
-The service has a two sets of resources -- some static development resources to the framework (ping, openapi, etc) and others that are generated dynamically that are specific to the database. I've prebuilt an Insomnia collection that describes the development resource calls, which you can import [docs/insomnia.service.json](./docs/insomnia.service.json)
-
-
-Insomnia also has a feature that builds out REST calls based on an OpenAPI Specification -- which is great because the application automatically generates one based upon the database powering it.
-
-Below is the default `/openapi` URL:
-```
-http://localhost:8080/openapi
-```
-
-##### **NOTE 1:** I like Postman but use Insomnia for it's better GraphQL support
+- **Search middleware is code:** edit [`rust/src/middleware.rs`](./rust/src/middleware.rs), then [build your own image](./DOCKER_BUILDING.md).
+- **`LOG_FORMAT=bunyan`** (the default) writes the Node image's bunyan JSON lines, so one log pipeline parses both images. `json` and `text` use `tracing` instead.
+- **`RUST_LOG`** filters the image's own messages, which go to stderr.
 
 # <a id="schema_migrations"></a>Schema Migrations
-Knex is used for migration management by `service-engine`.
 
-## <a id="schema_migrations-basic"></a>Basic Schema Migrations
+Pending migrations in `/app/migrations` run on startup, before the schema is read, so changes are published immediately.
 
-All migration functionality provided by [knex.js](http://knexjs.org/) is supported. However, because the knexfile is not in the default location, `NPM` scripts have been added to simplify usage.
+|  | `node` | `rust` |
+|---|---|---|
+| Format | `<ts>_<id>_<name>.js`, with SQL in `sql/<id>/up` and `down` | directory `<ts>_<id>_<name>/`, with `up/*.sql` and `down/*.sql` |
+| Command | `npm run migrate:<cmd>` (knex) | `service-engine migrate <cmd>` |
 
-```sh
-# create new knex migration script
-npm run migrate:make some_script_name
+The tracking tables aren't interchangeable, so **one implementation owns a database's migrations**. Run the other with `MIGRATIONS=false`.
 
-# run all pending migration scripts
-npm run migrate:latest
+## <a id="schema_migrations-node"></a>Node: knex
 
-# rollback all migration scripts committing in last batch
-npm run migrate:rollback
-
-# rollback all migration scripts
-npm run migrate:rollback-all
-
-# run next pending migration script
-npm run migrate:up
-
-# uncommit last committed migration script
-npm run migrate:down
-
-# list all migration script along with commitment status
-npm run migrate:list
-```
-
-## <a id="schema_migrations-disable-on-startup"></a>Disable Migrations on Startup
-
-To disable migrations, which run by default when the server starts, you can simply disable it via an `ENV VAR`.
-
-```
-MIGRATIONS=false
-```
-
-## <a id="schema_migrations-modular"></a>Modular Schema Migration Scripts
-
-Instead of wrapping SQL inside JS template strings within the up/down functions for knex, I prefer to commit the `SQL` directly. To support this bias, I've included support for a simple system that creates modular directories that correspond with a given migration script.
-
-The best way to explain how the system works is with an example. 
-
-
-### Create New Migration Scripts
-```sh
-# create new migration scripts via custom functionality
-npm run migrate:new atlanta braves
-npm run migrate:new philadelphia phillies
-```
-
-### Migration Directory Contents
-
-The two `NPM` commands above will generate the files diagrammed with the tree below. Descriptions for key directories follow the diagram.
-```
-.
-├── 20201129005348_0001_atlanta_braves.js
-├── 20201129005518_0002_philadelphia_phillies.js
-├── sql
-│   ├── 0001
-│   │   ├── down
-│   │   │   ├── 01_drop_another_table.sql
-│   │   │   └── 02_drop_some_table.sql
-│   │   └── up
-│   │       ├── 01_create_some_table.sql
-│   │       └── 02_create_another_table.sql
-│   └── 0002
-│       ├── down
-│       │   ├── 01_drop_another_table.sql
-│       │   └── 02_drop_some_table.sql
-│       └── up
-│           ├── 01_create_some_table.sql
-│           └── 02_create_another_table.sql
-└── template
-    ├── down
-    │   ├── 01_drop_another_table.sql
-    │   └── 02_drop_some_table.sql
-    └── up
-        ├── 01_create_some_table.sql
-        └── 02_create_another_table.sql
-
-10 directories, 14 files
-```
-
-- #### **file:** `201129005518_0002_philadelphia_phillies.js`
-	This is the js file used by knex to execute the schema migration. The *integer* following the timestamp prefix within the filename corresponds with a directory use to hold batches of `SQL` files that makeup the migration.
-
-- #### **directory:** `sql/0002/up`
-	This directory will hold the batch of `SQL` files that will be applied with the migration is rolled forward. They will be executed in the order they get sorted in, so it is recommended to use integer prefixes.
-
-- #### **directory:** `sql/0002/down`
-	This directory will hold the batch of `SQL` files that will be applied with the migration is rolled backwards. They will be executed in the order they get sorted in, so it is recommended to use integer prefixes.
-
-- #### **directory:** `template`
-	This directory is used as the basis for creating `sql/{id}` directories. Anything present in these directories will get cloned when using the `npm run migrate:new` command.
-
-## <a id="schema_migrations-styleguide"></a>SQL Style Guide
-
-A SQL styleguide is included within the migrations directory. It is a simple markdown file, which you should modify to fit your needs. I forked the guide from [GitLab Handbook](https://about.gitlab.com/handbook/business-ops/data-team/platform/sql-style-guide/) which is a fantastic resources for organizational standards.
-
-# <a id="oracle_development"></a>Oracle Development
-
-In order to use Oracle, you must download `instantclient` and update your ENV to point at the drivers -- as `knex.js` will leverage this ENV Variable. Follow the steps below to accomplish this.
-
-## <a id="oracle_development-setup"></a>Oracle Instantclient Setup
+Commands: `migrate:new <words>` (a `.js` file plus `sql/<id>/{up,down}`, copied from `migrations/template/`), `migrate:make`, `latest`, `rollback`, `rollback-all`, `up`, `down`, `list`, `unlock`.
 
 ```sh
-# download basic instantclient-basic
-curl https://download.oracle.com/otn_software/linux/instantclient/1913000/instantclient-basic-linux.x64-19.13.0.0.0dbru.zip \
-    --output $(pwd)/lcl/instantclient-basic-linux.x64-19.13.0.0.0dbru.zip
-
-# uncompress downloaded files
-unzip $(pwd)/lcl/instantclient-basic-linux.x64-19.13.0.0.0dbru \
-    -d $(pwd)/lcl
-
-# tree of contents of download artifacts
-local/
-├── instantclient_19_12
-│   ├── adrci
-│   ├── BASIC_LICENSE
-│   ├── BASIC_README
-│   ├── genezi
-│   ├── libclntshcore.so.19.1
-│   ├── libclntsh.so -> libclntsh.so.19.1
-│   ├── libclntsh.so.10.1 -> libclntsh.so.19.1
-│   ├── libclntsh.so.11.1 -> libclntsh.so.19.1
-│   ├── libclntsh.so.12.1 -> libclntsh.so.19.1
-│   ├── libclntsh.so.18.1 -> libclntsh.so.19.1
-│   ├── libclntsh.so.19.1
-│   ├── libipc1.so
-│   ├── libmql1.so
-│   ├── libnnz19.so
-│   ├── libocci.so -> libocci.so.19.1
-│   ├── libocci.so.10.1 -> libocci.so.19.1
-│   ├── libocci.so.11.1 -> libocci.so.19.1
-│   ├── libocci.so.12.1 -> libocci.so.19.1
-│   ├── libocci.so.18.1 -> libocci.so.19.1
-│   ├── libocci.so.19.1
-│   ├── libociei.so
-│   ├── libocijdbc19.so
-│   ├── liboramysql19.so
-│   ├── network
-│   │   └── admin
-│   │       └── README
-│   ├── ojdbc8.jar
-│   ├── ucp.jar
-│   ├── uidrvci
-│   └── xstreams.jar
-└── instantclient-basic-linux.x64-19.12.0.0.0dbru.zip
-
-3 directories, 29 files
-
-# set ENV VAR for knex
-export LD_LIBRARY_PATH=$(pwd)/local/instantclient_19_13
+cd node && npm run migrate:new atlanta braves
+docker run --rm --env-file .env -v $(pwd)/node/migrations:/app/migrations sudowing/service-engine:node npm run migrate:list
 ```
 
-#### NOTE: MINOR VERSION MAY BE DIFFERENT. I've seen 19_12 & 19_13 in the couple weeks I developed. Just change the path names and the above should work.
+The SQL files in `sql/<id>/up` and `down` run in sorted order, so number them (`01_`, `02_`).
 
-# <a id="static_html"></a>Static HTML Documentation
+## <a id="schema_migrations-rust"></a>Rust: SQL Files
 
-This project includes support for generating the markdown consumed by [Shin Docs](https://github.com/Mermade/shins) needed to produce static html documents. If you haven't seen that project before, it's worth a look.
+The image includes the `service-engine` CLI, which reads the same `DB_*` variables. Commands:
 
-## <a id="generate_shin"></a>Generate shin markdown
+- `create <words>`: a new migration, copying `migrations/template/` if it exists. Needs no database.
+- `latest`: everything pending, as one batch.
+- `up`, `down`: one migration.
+- `rollback`: the last batch.
+- `rollback-all`
+- `list`: applied, pending, and who holds the lock.
+- `status`: exits 1 when migrations are pending, for a CI or deploy gate.
+- `unlock`
 
 ```sh
-npm run make:api-md
+docker run --rm --env-file .env -v $(pwd)/rust/migrations:/app/migrations sudowing/service-engine:rust service-engine migrate list
+# create files as yourself
+docker run --rm --user $(id -u):$(id -g) -v $(pwd)/rust/migrations:/app/migrations sudowing/service-engine:rust service-engine migrate create add users
 ```
 
-The `npm` cmd above will generate the api [documentation in markdown](./docs/service.md).
+- Files run in name order, so zero-pad them (`001_`).
+- Each file is one query. Oracle takes one statement per file, without a trailing `;`.
+- Each migration runs in a transaction. Oracle and MySQL commit DDL immediately, so a failed migration there can leave part of it applied.
 
-You can take this output and use it to produce fantastic static HTML docs with [Mermade/shins](https://github.com/Mermade/shins).
+The [service-engine-rs README](https://github.com/sudowing/service-engine-rs#schema-migrations) covers every error message.
 
-##### note: I always use the `--inline` flag when generating the shin docs.
+## <a id="schema_migrations-replicas"></a>Several Replicas
 
-# <a id="docker_image"></a>Docker Image Publishing
+Containers that start together take turns. One applies the migrations, and the others wait up to `MIGRATIONS_LOCK_TIMEOUT` seconds, then find nothing left to apply and start. A lock left by a killed container is cleared with `migrate unlock`.
 
-The steps below are not unique to this project -- but I often have to lookup the steps -- so I'll document them here for convenience.
+[`docs/SQL_STYLEGUIDE.md`](./docs/SQL_STYLEGUIDE.md) is a SQL style guide, forked from [GitLab's](https://about.gitlab.com/handbook/business-ops/data-team/platform/sql-style-guide/).
+
+# <a id="health_checks"></a>Health Checks
+
+Each image has a Docker `HEALTHCHECK` on `/healthz`. The Rust one uses `service-engine-docker --healthcheck`, which needs no shell or `curl`. In Kubernetes, probe directly:
+
+```yaml
+livenessProbe:  { httpGet: { path: /healthz, port: 8080 } }
+readinessProbe: { httpGet: { path: /readyz,  port: 8080 } }   # or { grpc: { port: 50051 } }
+```
+
+See [Health Probes](https://github.com/sudowing/service-engine#application-recommendations_health-probes).
+
+# <a id="oracle"></a>Oracle
+
+- **`node` images** use `oracledb` thin mode, so no Oracle client is needed.
+- **`rust` and `rust-oracle`** include [Instant Client](https://www.oracle.com/database/technologies/instant-client.html) Basic Lite and `libaio`, for both architectures. It's distributed under the [Oracle Free Use Terms](https://www.oracle.com/downloads/licenses/oracle-free-license.html).
+- **Names are upper case:** Oracle reports unquoted identifiers that way, so a table `users` in schema `APP` becomes the resource `APP_USERS`, with columns such as `ID`.
+
+# <a id="run_without_docker"></a>Run Without Docker
+
+`.env` is read from the repo root, or from `$ENV_FILE`. Variables already set take precedence.
 
 ```sh
-# build docker container
-docker build -t sudowing/service-engine:develop -f .Dockerfile .
-
-# tag & push latest
-docker tag sudowing/service-engine:develop sudowing/service-engine:latest
-docker push sudowing/service-engine:latest
-
-# tag & push v1.6.0
-docker tag sudowing/service-engine:develop sudowing/service-engine:1.6.0
-docker tag sudowing/service-engine:develop sudowing/service-engine:1.6
-docker tag sudowing/service-engine:develop sudowing/service-engine:1
-docker push sudowing/service-engine:1.6.0
-docker push sudowing/service-engine:1.6
-docker push sudowing/service-engine:1
+cd node && npm ci && npm start                                         # Node 24+
+cd rust && cargo run --release                                         # Rust 1.100+, every dialect
+cd rust && cargo run --release --no-default-features --features postgres
 ```
 
-# <a id="versioning"></a>Versioning
+The Rust app's Oracle support needs Instant Client on `LD_LIBRARY_PATH` (`DYLD_LIBRARY_PATH` on macOS).
 
-[SemVer](http://semver.org/) is used for versioning. For the versions available, see the [tags on this repository](https://github.com/sudowing/service-engine-docker/tags). 
+# <a id="api_documentation"></a>API Docs & Tooling
 
-# <a id="license"></a>License
+- **Swagger UI:** `cd node && npm run api-docs`, then open http://localhost:8088.
+- **Insomnia:** import [`docs/insomnia.service.json`](./docs/insomnia.service.json) for the framework's calls. Insomnia can also generate REST calls from `/openapi`.
+- **Static HTML:** `cd node && npm run make:api-md` writes `docs/service.md` for [Shins](https://github.com/Mermade/shins). I use `--inline`.
 
-This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details
+# <a id="building_images"></a>Building the Images
+
+[DOCKER_BUILDING.md](./DOCKER_BUILDING.md) covers building and publishing the multi-arch matrix with [`docker-bake.hcl`](./docker-bake.hcl):
+
+```sh
+docker buildx bake --print          # every image and tag
+docker buildx bake rust-postgres    # one image
+docker buildx bake --push           # all 12, both architectures
+```
+
+# <a id="upgrading"></a>Upgrading from 1.x
+
+- **Tags:** `latest` and `2.x` point to the `node` superset. New tags name a language and dialect. The 1.x tags are unchanged.
+- **service-engine 2.0 has breaking changes**, for example in gRPC and GraphQL error codes, views, and page limits. See [Upgrading to 2.0](https://github.com/sudowing/service-engine#upgrading-to-2-0).
+- **`.env` is no longer baked into the image.** Use `--env-file`.
+- **Customization files** moved to `node/lib/` in this repo. Inside the image they're at the same paths, so existing mounts still work.
+- **Runtime:** Node 26 and knex 3. SQL Server now encrypts by default (`DB_TRUST_SERVER_CERTIFICATE=true` accepts a self-signed certificate). Oracle needs no Instant Client in the Node image. `DB_CLIENT=tedious` still works.
+- **gRPC** examples now use port `50051` (1.x showed `50012`).
+- **Moving from node to rust:** convert each `<ts>_<id>_<name>.js` and its `sql/<id>/` into a directory `<ts>_<id>_<name>/up` and `down`. The Rust migrator doesn't read knex's table, so run with `MIGRATIONS=false` until the migration history has moved.
+
+# <a id="repository_layout"></a>Repository Layout
+
+```text
+docker-bake.hcl      image matrix          DOCKER_BUILDING.md   build & publish guide
+env.template         every variable        docs/                Insomnia, SQL style guide
+node/                Dockerfile, package.json, lib/ (app + customizations), migrations/
+rust/                Dockerfile, Cargo.toml, src/ (server, middleware.rs), config/, migrations/
+```
+
+# <a id="versioning"></a>Versioning & License
+
+[SemVer](http://semver.org/): see the [repo tags](https://github.com/sudowing/service-engine-docker/tags) and [Docker Hub tags](https://hub.docker.com/r/sudowing/service-engine/tags). The code is MIT-licensed: see [LICENSE.md](LICENSE.md).

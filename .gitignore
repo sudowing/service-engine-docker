@@ -3,25 +3,17 @@ logs
 *.log
 npm-debug.log*
 
-# docs
-docs/*.md
+# generated api docs (npm run make:api-md)
+docs/service.md
 
-# Dependency directories
+# node
 node_modules/
-
-# Optional npm cache directory
 .npm
-
-# Optional eslint cache
 .eslintcache
-
-# Output of 'npm pack'
 *.tgz
 
+# rust
+rust/target/
+
 .DS_Store
-
 schema.error.*
-
-# local directory for holding Oracle Instant Client
-local
-

@@ -36,7 +36,7 @@ const copy = (src, dest) => {
 	const newFile = fs.createWriteStream(dest);
     pipeline(oldFile, newFile, () => {})
 };
-const migratrionDirectory = path.join(__dirname, '..', 'migrations');
+const migratrionDirectory = path.resolve(process.env.MIGRATIONS_DIR || path.join(__dirname, '..', 'migrations'));
 const sqlTemplateDirectory = path.join(migratrionDirectory, 'template');
 
 const migratrionScripts = fs.readdirSync(migratrionDirectory)
@@ -51,5 +51,5 @@ const migration_name = genNextMigrationName({
     args,
 });
 
-copy(`${__dirname}/knex.migration_by_sql_dir.template`, `${migratrionDirectory}/${migration_name}.js`);
+copy(path.join(__dirname, 'knex.migration_by_sql_dir.template'), `${migratrionDirectory}/${migration_name}.js`);
 copyDir(sqlTemplateDirectory, `${migratrionDirectory}/sql/${id}`);
