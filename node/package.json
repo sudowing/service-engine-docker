@@ -1,0 +1,45 @@
+{
+  "name": "service-engine-docker",
+  "version": "2.0.0",
+  "description": "The service-engine Docker image, Node implementation: REST, GraphQL & gRPC from environment variables",
+  "private": true,
+  "main": "lib/index.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node lib/index.js",
+    "migrate:make": "knex --knexfile lib/knexfile.js migrate:make",
+    "migrate:new": "node lib/create_schema_migration_script.js",
+    "migrate:latest": "knex --knexfile lib/knexfile.js migrate:latest",
+    "migrate:rollback": "knex --knexfile lib/knexfile.js migrate:rollback",
+    "migrate:rollback-all": "knex --knexfile lib/knexfile.js migrate:rollback --all",
+    "migrate:up": "knex --knexfile lib/knexfile.js migrate:up",
+    "migrate:down": "knex --knexfile lib/knexfile.js migrate:down",
+    "migrate:list": "knex --knexfile lib/knexfile.js migrate:list",
+    "migrate:unlock": "knex --knexfile lib/knexfile.js migrate:unlock",
+    "api-docs": "docker run --rm -p 8088:8080 -e API_URL='http://localhost:8080/openapi' swaggerapi/swagger-ui",
+    "make:api-md": "npx -y widdershins --search true --language_tabs 'javascript:JavaScript' 'javascript--nodejs:Node.JS' 'python:Python' 'go:Go' 'http:HTTP' 'ruby:Ruby' --summary http://localhost:8080/openapi -o ../docs/service.md"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sudowing/service-engine-docker.git"
+  },
+  "author": "open-source@joewingard.com",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/sudowing/service-engine-docker/issues"
+  },
+  "homepage": "https://github.com/sudowing/service-engine-docker#readme",
+  "dependencies": {
+    "knex": "^3.3.0",
+    "mysql2": "^3.24.6",
+    "oracledb": "^26.0.0",
+    "pg": "^8.23.1",
+    "service-engine": "2.0.0",
+    "tedious": "^20.4.3"
+  },
+  "allowScripts": {
+    "sqlite3@5.1.7": true
+  }
+}

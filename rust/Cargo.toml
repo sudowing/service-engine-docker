@@ -1,0 +1,33 @@
+[package]
+name = "service-engine-docker"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.100"
+description = "The service-engine Docker image, Rust implementation: REST, GraphQL & gRPC from environment variables"
+license = "MIT"
+publish = false
+
+# One feature per database. The image's DIALECT build argument picks them
+# (see Dockerfile); `cargo build` with no flags builds every dialect.
+[features]
+default = ["postgres", "mysql", "sqlite", "mssql", "oracle"]
+postgres = ["service-engine/postgres"] # PostgreSQL (+ PostGIS) and Redshift
+mysql = ["service-engine/mysql"]
+sqlite = ["service-engine/sqlite"]
+mssql = ["service-engine/mssql"]
+oracle = ["service-engine/oracle"] # needs Oracle Instant Client at run time
+
+[dependencies]
+service-engine = { version = "=2.0.0", default-features = false }
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "http2"] }
+indexmap = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "io-util", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
